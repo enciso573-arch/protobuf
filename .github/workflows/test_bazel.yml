@@ -98,9 +98,35 @@ jobs:
           bash: |
             set -e
             cd examples
-            bazel build //... @com_google_protobuf-examples-with-hyphen//... $BAZEL_FLAGS --enable_bzlmod=${{ matrix.bzlmod }} --enable_workspace=${{ !matrix.bzlmod }} ${{ !matrix.bzlmod && '--deleted_packages=rust' || '' }} --incompatible_enable_proto_toolchain_resolution=true ${{ matrix.toolchain_resolution }}
+            deleted_packages=()
+            if [ "${{ matrix.bzlmod }}" != "true" ]; then
+              deleted_packages+=(rust)
+            fi
+            if [ "${{ matrix.bzlmod }}" != "true" ] || [[ "${{ matrix.bazelversion }}" == 8.* ]]; then
+              deleted_packages+=(flag_alias_tests)
+            fi
+            deleted_packages_flag=""
+            if [ ${#deleted_packages[@]} -gt 0 ]; then
+              deleted_packages_flag="--deleted_packages=$(IFS=,; echo "${deleted_packages[*]}")"
+            fi
+            bazel build //... @com_google_protobuf-examples-with-hyphen//... $BAZEL_FLAGS --enable_bzlmod=${{ matrix.bzlmod }} --enable_workspace=${{ !matrix.bzlmod }} $deleted_packages_flag --incompatible_enable_proto_toolchain_resolution=true ${{ matrix.toolchain_resolution }}
             if [ "${{ matrix.bzlmod }}" = "true" ]; then
               bazel test rust:addressbook_test $BAZEL_FLAGS --enable_bzlmod=true --enable_workspace=false --incompatible_enable_proto_toolchain_resolution=true ${{ matrix.toolchain_resolution }}
+              if [[ "${{ matrix.bazelversion }}" != 8.* ]]; then
+                bazel test //flag_alias_tests/... $BAZEL_FLAGS --enable_bzlmod=true --enable_workspace=false --incompatible_enable_proto_toolchain_resolution=true ${{ matrix.toolchain_resolution }}
+                # Also verify all MODULE.bazel flag_alias() entries (including
+                # any newly added ones) resolve to canonical module repos rather
+                # than the main repo.
+                config_id=$(bazel cquery //flag_alias_tests:test_proto $BAZEL_FLAGS --enable_bzlmod=true --enable_workspace=false --incompatible_enable_proto_toolchain_resolution=true ${{ matrix.toolchain_resolution }} | sed -n 's/.*(\([0-9a-f][0-9a-f]*\)).*/\1/p' | head -n 1 | tr -d '\r\n')
+                [ -n "$config_id" ]
+                flag_aliases=$(bazel config "$config_id" | grep 'flag_alias:')
+                echo "$flag_aliases" | grep -Eq '@@protobuf[^/]*//'
+                if echo "$flag_aliases" | grep -Eq '=@?//'; then
+                  echo "ERROR: Found flag_alias resolving to main repo instead of canonical module repo:"
+                  echo "$flag_aliases"
+                  exit 1
+                fi
+              fi
             fi
 
   bazel-tests-ubuntu:

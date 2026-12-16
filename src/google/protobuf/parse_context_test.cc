@@ -57,6 +57,33 @@ TEST(ParseContextTest, NoOverflowMaxDepth) {
   ASSERT_EQ(result, nullptr);
 }
 
+// The largest valid length is `kSlopBytes` (16) below INT_MAX.
+TEST(ParseContextTest, IsValidLengthDelimitedSizeAcceptsLargestLength) {
+  EXPECT_TRUE(ParseContext::IsValidLengthDelimitedSize(INT_MAX - 16));
+}
+
+TEST(ParseContextTest, IsValidLengthDelimitedSizeRejectsLargerLength) {
+  EXPECT_FALSE(ParseContext::IsValidLengthDelimitedSize(INT_MAX - 15));
+}
+
+TEST(ParseContextTest, ReadSizeAcceptsLargestLengthDelimitedSize) {
+  char buf[16] = {};
+  io::CodedOutputStream::WriteVarint32ToArray(INT_MAX - 16,
+                                              reinterpret_cast<uint8_t*>(buf));
+  const char* ptr = buf;
+  EXPECT_EQ(ReadSize(&ptr), INT_MAX - 16);
+  EXPECT_NE(ptr, nullptr);
+}
+
+TEST(ParseContextTest, ReadSizeRejectsInvalidLengthDelimitedSize) {
+  char buf[16] = {};
+  io::CodedOutputStream::WriteVarint32ToArray(INT_MAX - 15,
+                                              reinterpret_cast<uint8_t*>(buf));
+  const char* ptr = buf;
+  (void)ReadSize(&ptr);
+  EXPECT_EQ(ptr, nullptr);
+}
+
 TEST(ParseContextTest, VerifyUTF8) {
   constexpr absl::string_view kPayload = "hello world, a valid UTF8 payload";
 
